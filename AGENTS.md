@@ -28,3 +28,10 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Life OS architecture
+
+- All app data lives in one client store (`src/lib/lifeos/store.ts`) persisted to localStorage on every change; mutate it only through `src/lib/lifeos/actions.ts`. Why: the user asked for instant local saving with no backend.
+- The store is null during SSR/first render; `AppShell` gates page content until it loads, so pages may call `useLife()` and read `new Date()` freely. Why: avoids hydration mismatches from localStorage and the clock.
+- Pure rules (Pomodoro lengths, schedule hours, streaks, weekly hours) live in `src/lib/lifeos/logic.ts` with tests in `logic.test.ts`. Why: keeps the user's rules testable.
+- Category colors are semantic tokens (`--cat-*`) mapped via literal classes in `categories.ts`. Why: Tailwind must see every class literally.
