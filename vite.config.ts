@@ -9,10 +9,30 @@
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
+/** GitHub Pages project site: https://<user>.github.io/<repo>/ */
+const isGitHubPages = process.env.GITHUB_PAGES === "true";
+const ghPagesBase = isGitHubPages ? `/${process.env.GITHUB_REPOSITORY_NAME ?? "daycraft-life-command"}/` : "/";
+
+const prerenderRoutes = ["/", "/schedule", "/projects", "/analytics", "/assistant", "/settings"] as const;
+
 export default defineConfig({
+  vite: {
+    base: ghPagesBase,
+  },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
-    // nitro/vite builds from this
     server: { entry: "server" },
+    ...(isGitHubPages
+      ? {
+          prerender: {
+            enabled: true,
+            filter: (page: { path: string }) =>
+              prerenderRoutes.includes(page.path as (typeof prerenderRoutes)[number]),
+          },
+          pages: prerenderRoutes.map((path) => ({ path, prerender: { enabled: true } })),
+        }
+      : {}),
   },
+  // GitHub Pages serves static files only; skip Cloudflare Worker output for GH Pages CI builds.
+  nitro: isGitHubPages ? false : undefined,
 });

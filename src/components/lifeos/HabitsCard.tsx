@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { BookOpen, Check, Dumbbell, Flame, Guitar, Languages, type LucideIcon } from "lucide-react";
 import { Panel } from "./Panel";
 import { useLife } from "@/lib/lifeos/store";
@@ -25,6 +26,15 @@ export function HabitsCard({ today }: { today: string }) {
       action={<span className="font-mono text-xs text-muted-foreground">{doneToday}/{habits.length}</span>}
       bodyClassName="p-2"
     >
+      {habits.length === 0 ? (
+        <p className="px-2 py-4 text-center text-xs text-subtle">
+          No habits yet. Add them in{" "}
+          <Link to="/settings" className="text-signal hover:underline">
+            Settings
+          </Link>{" "}
+          or load demo data.
+        </p>
+      ) : (
       <ul className="space-y-0.5">
         {habits.map((h) => {
           const Icon = ICONS[h.icon];
@@ -78,6 +88,7 @@ export function HabitsCard({ today }: { today: string }) {
           );
         })}
       </ul>
+      )}
     </Panel>
   );
 }

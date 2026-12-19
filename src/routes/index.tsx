@@ -38,7 +38,7 @@ function CommandCenter() {
     <div className="space-y-6">
       <PageHeader title="Command Center" description={`${greeting(now.getHours())} — here's your day.`}>
         <span className="hidden items-center gap-1.5 text-xs text-subtle md:flex">
-          Jump with <span className="kbd">1</span>–<span className="kbd">4</span> · toggle sidebar <span className="kbd">[</span>
+          Jump <span className="kbd">1</span>–<span className="kbd">6</span> · sidebar <span className="kbd">[</span>
         </span>
       </PageHeader>
 

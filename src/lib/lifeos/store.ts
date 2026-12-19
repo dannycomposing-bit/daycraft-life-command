@@ -1,8 +1,33 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { createEmptyState } from "./empty";
 import { createSeed } from "./seed";
 import type { LifeState } from "./types";
 
 const STORAGE_KEY = "life-os:v1";
+
+export function exportLifeState(): LifeState | null {
+  return state ? structuredClone(state) : null;
+}
+
+export function replaceLifeState(next: unknown) {
+  if (!isLifeState(next)) throw new Error("Invalid Life OS backup (expected version 1).");
+  state = normalizeLifeState(next);
+  persist();
+  emit();
+}
+
+function normalizeLifeState(s: LifeState): LifeState {
+  return {
+    ...createEmptyState(new Date()),
+    ...s,
+    version: 1,
+    pomodoro: s.pomodoro ?? { mode: "focus", endsAt: null, remaining: 25 * 60 },
+  };
+}
+
+export function isLifeState(v: unknown): v is LifeState {
+  return !!v && typeof v === "object" && (v as LifeState).version === 1;
+}
 
 let state: LifeState | null = null;
 const listeners = new Set<() => void>();
@@ -26,7 +51,7 @@ function readStored(): LifeState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<LifeState>;
     if (parsed.version !== 1) return null;
-    return { ...createSeed(new Date()), ...parsed } as LifeState;
+    return normalizeLifeState(parsed as LifeState);
   } catch {
     return null;
   }
@@ -34,7 +59,7 @@ function readStored(): LifeState | null {
 
 export function initStore() {
   if (state || typeof window === "undefined") return;
-  state = readStored() ?? createSeed(new Date());
+  state = readStored() ?? createEmptyState(new Date());
   persist();
   emit();
   window.addEventListener("storage", (e) => {
@@ -60,6 +85,12 @@ export function getState() {
 
 export function resetToSample() {
   state = createSeed(new Date());
+  persist();
+  emit();
+}
+
+export function resetToEmpty() {
+  state = createEmptyState(new Date());
   persist();
   emit();
 }

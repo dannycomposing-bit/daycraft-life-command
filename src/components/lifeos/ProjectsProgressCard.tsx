@@ -18,6 +18,15 @@ export function ProjectsProgressCard() {
         </Link>
       }
     >
+      {projects.length === 0 ? (
+        <p className="text-center text-xs text-subtle">
+          No projects. Create one in{" "}
+          <Link to="/settings" className="text-signal hover:underline">
+            Settings
+          </Link>
+          .
+        </p>
+      ) : (
       <ul className="space-y-4">
         {projects.map((p) => {
           const c = CATEGORIES[p.category];
@@ -33,6 +42,7 @@ export function ProjectsProgressCard() {
           );
         })}
       </ul>
+      )}
     </Panel>
   );
 }

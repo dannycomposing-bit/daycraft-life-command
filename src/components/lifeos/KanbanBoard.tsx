@@ -42,6 +42,14 @@ export function KanbanBoard({ projectFilter }: { projectFilter: string | null })
   const visible = projectFilter ? cards.filter((c) => c.projectId === projectFilter) : cards;
   const projectById = new Map(projects.map((p) => [p.id, p]));
 
+  if (projects.length === 0) {
+    return (
+      <div className="rounded-xl border border-dashed border-border py-12 text-center text-sm text-muted-foreground">
+        Add a project in Settings before using the pipeline.
+      </div>
+    );
+  }
+
   const submit = (status: CardStatus) => {
     const title = draft.trim();
     const projectId = projectFilter ?? draftProject;

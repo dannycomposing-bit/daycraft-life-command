@@ -2,12 +2,14 @@ import { useEffect, type ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   BarChart3,
+  Bot,
   CalendarClock,
   KanbanSquare,
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
   RotateCcw,
+  Settings,
   type LucideIcon,
 } from "lucide-react";
 import { useLifeOrNull, resetToSample } from "@/lib/lifeos/store";
@@ -16,13 +18,15 @@ import { dayStats, toDateKey } from "@/lib/lifeos/logic";
 import { ProgressBar } from "./Panel";
 import { cn } from "@/lib/utils";
 
-type NavPath = "/" | "/schedule" | "/projects" | "/analytics";
+type NavPath = "/" | "/schedule" | "/projects" | "/analytics" | "/assistant" | "/settings";
 
 const NAV: { to: NavPath; label: string; icon: LucideIcon; key: string }[] = [
   { to: "/", label: "Command Center", icon: LayoutDashboard, key: "1" },
   { to: "/schedule", label: "Daily Schedule", icon: CalendarClock, key: "2" },
   { to: "/projects", label: "Projects & Pipelines", icon: KanbanSquare, key: "3" },
   { to: "/analytics", label: "Analytics & Review", icon: BarChart3, key: "4" },
+  { to: "/assistant", label: "AI Assistant", icon: Bot, key: "5" },
+  { to: "/settings", label: "Settings", icon: Settings, key: "6" },
 ];
 
 function isTyping(el: EventTarget | null) {

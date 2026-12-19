@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { format, parseISO } from "date-fns";
-import { ChevronLeft, ChevronRight, Clock } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Copy } from "lucide-react";
+import { toast } from "sonner";
+import { copyDaySchedule } from "@/lib/lifeos/actions";
 import { PageHeader, Panel, ProgressBar } from "@/components/lifeos/Panel";
 import { TimelineSchedule } from "@/components/lifeos/TimelineSchedule";
 import { useLife } from "@/lib/lifeos/store";
@@ -55,6 +57,19 @@ function SchedulePage() {
               Today
             </button>
           )}
+          <button
+            type="button"
+            title="Copy previous day's blocks here"
+            onClick={() => {
+              const from = shiftDateKey(date, -1);
+              copyDaySchedule(from, date, { overwrite: false });
+              toast.success(`Copied schedule from ${from}`);
+            }}
+            className="ml-1 inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <Copy className="size-3" />
+            Copy prev
+          </button>
         </div>
       </PageHeader>
 
