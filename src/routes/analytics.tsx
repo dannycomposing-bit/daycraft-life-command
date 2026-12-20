@@ -4,6 +4,9 @@ import { BarChart3, CheckCircle2, Clock, Flame, PieChart as PieIcon, Timer } fro
 import { PageHeader, Panel } from "@/components/lifeos/Panel";
 import { CategoryPie, WeeklyHoursChart } from "@/components/lifeos/Charts";
 import { ReviewCard } from "@/components/lifeos/ReviewCard";
+import { WeeklyReviewPanel } from "@/components/lifeos/WeeklyReviewPanel";
+import { categoryList } from "@/lib/lifeos/categories";
+import { activeHabits } from "@/lib/lifeos/sync/active-entities";
 import { useLife } from "@/lib/lifeos/store";
 import { categoryHours, lastNDays, toDateKey, weeklyHours } from "@/lib/lifeos/logic";
 
@@ -35,7 +38,10 @@ function Stat({ icon: Icon, label, value, hint }: { icon: typeof Clock; label: s
 }
 
 function AnalyticsPage() {
-  const { tasks, habits, pomodorosByDate, reviews } = useLife();
+  const state = useLife();
+  const { tasks, pomodorosByDate, reviews } = state;
+  const habits = activeHabits(state.habits);
+  const cats = categoryList(state);
   const today = toDateKey(new Date());
   const week = lastNDays(today, 7);
   const daily = weeklyHours(tasks, today);
@@ -80,9 +86,11 @@ function AnalyticsPage() {
           <WeeklyHoursChart data={daily} />
         </Panel>
         <Panel title="Category Time-Distribution" icon={<PieIcon className="size-4" />} className="lg:col-span-2">
-          <CategoryPie hours={categoryHours(tasks, week)} />
+          <CategoryPie hours={categoryHours(tasks, week)} categories={cats} />
         </Panel>
       </div>
+
+      <WeeklyReviewPanel />
 
       <ReviewCard date={today} />
 

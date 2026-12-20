@@ -5,6 +5,7 @@ import type {
   ToolChoice,
 } from "./api-types";
 import type { ChatMessage } from "./types";
+import { assertLocalAiBaseUrl, resolveAiApiKey } from "./local-policy";
 
 export class AiRequestError extends Error {
   status?: number;
@@ -26,7 +27,7 @@ export function isToolsNotSupportedError(e: unknown): e is ToolsNotSupportedErro
   return e instanceof ToolsNotSupportedError || (e instanceof Error && e.name === "ToolsNotSupportedError");
 }
 
-function trimBaseUrl(url: string) {
+export function trimBaseUrl(url: string) {
   return url.replace(/\/+$/, "");
 }
 
@@ -53,8 +54,8 @@ export interface CreateChatCompletionOptions {
 }
 
 export async function createChatCompletion(opts: CreateChatCompletionOptions): Promise<ChatCompletionResponse> {
-  const key = opts.apiKey.trim();
-  if (!key) throw new AiRequestError("API key is empty. Add your key in AI settings.");
+  assertLocalAiBaseUrl(opts.baseUrl);
+  const key = resolveAiApiKey(opts.apiKey);
 
   const url = `${trimBaseUrl(opts.baseUrl)}/chat/completions`;
   const body: Record<string, unknown> = {
@@ -82,7 +83,7 @@ export async function createChatCompletion(opts: CreateChatCompletionOptions): P
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new AiRequestError(
-      "Network error — check base URL, CORS (some providers block browser calls), or try OpenRouter.",
+      "Network error — is Ollama running? Check base URL, WSL port forwarding, and CORS (OLLAMA_ORIGINS) or use the dev proxy.",
     );
   }
 
@@ -132,7 +133,7 @@ export async function chatCompletion(opts: {
 /** Parse optional ```lifeos_tasks``` block from assistant reply. */
 export function parseSuggestedTasks(text: string): {
   displayText: string;
-  tasks: { hour: number; title: string; duration: number; category: string }[];
+  tasks: { hour?: number; startMinute?: number; title: string; duration: number; category?: string; categoryId?: string }[];
 } {
   const match = text.match(/```lifeos_tasks\s*([\s\S]*?)```/i);
   if (!match) return { displayText: text, tasks: [] };
@@ -142,13 +143,24 @@ export function parseSuggestedTasks(text: string): {
     if (!Array.isArray(raw)) return { displayText, tasks: [] };
     const tasks = raw
       .filter((t): t is Record<string, unknown> => !!t && typeof t === "object")
-      .map((t) => ({
-        hour: Number(t.hour),
-        title: String(t.title ?? ""),
-        duration: Number(t.duration ?? 60),
-        category: String(t.category ?? "dev"),
-      }))
-      .filter((t) => t.title && t.hour >= 6 && t.hour <= 23);
+      .map((t) => {
+        const startMinute = t.startMinute !== undefined ? Number(t.startMinute) : undefined;
+        const hour = t.hour !== undefined ? Number(t.hour) : undefined;
+        return {
+          startMinute,
+          hour,
+          title: String(t.title ?? ""),
+          duration: Number(t.duration ?? 60),
+          category: t.category !== undefined ? String(t.category) : undefined,
+          categoryId: t.categoryId !== undefined ? String(t.categoryId) : undefined,
+        };
+      })
+      .filter((t) => {
+        if (!t.title) return false;
+        if (t.startMinute !== undefined && !Number.isNaN(t.startMinute)) return t.startMinute >= 0 && t.startMinute < 1440;
+        if (t.hour !== undefined && !Number.isNaN(t.hour)) return t.hour >= 0 && t.hour <= 23;
+        return false;
+      });
     return { displayText, tasks };
   } catch {
     return { displayText, tasks: [] };

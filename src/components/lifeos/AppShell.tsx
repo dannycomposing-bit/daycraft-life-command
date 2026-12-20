@@ -15,6 +15,9 @@ import {
 import { useLifeOrNull, resetToSample } from "@/lib/lifeos/store";
 import { toggleSidebar } from "@/lib/lifeos/actions";
 import { dayStats, toDateKey } from "@/lib/lifeos/logic";
+import { DayPlannerHost } from "./DayPlannerDialog";
+import { DemoBanner } from "./DemoBanner";
+import { OnboardingModal } from "./OnboardingModal";
 import { ProgressBar } from "./Panel";
 import { cn } from "@/lib/utils";
 
@@ -176,7 +179,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 md:px-8 md:py-8">
-          {state ? children : <ShellSkeleton />}
+          {state ? (
+            <>
+              <OnboardingModal open={!state.onboardingCompleted} />
+              <DemoBanner />
+              <DayPlannerHost />
+              {children}
+            </>
+          ) : (
+            <ShellSkeleton />
+          )}
         </main>
       </div>
     </div>

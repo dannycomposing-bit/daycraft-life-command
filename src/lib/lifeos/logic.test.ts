@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { computeStreak, dayStats, HOURS, POMODORO_SECONDS, pomodoroRemaining, weeklyHours } from "./logic";
 import type { Task } from "./types";
+import { TEST_SYNC_META } from "./test-sync-meta";
 
 describe("Life OS rules", () => {
   it("Pomodoro is 25 minutes focus and 5 minutes break", () => {
@@ -8,10 +9,10 @@ describe("Life OS rules", () => {
     expect(POMODORO_SECONDS.break).toBe(300);
   });
 
-  it("schedule runs hour-by-hour from 06:00 to 23:00", () => {
-    expect(HOURS[0]).toBe(6);
+  it("schedule spans full 24 hours (0–23)", () => {
+    expect(HOURS[0]).toBe(0);
     expect(HOURS.at(-1)).toBe(23);
-    expect(HOURS).toHaveLength(18);
+    expect(HOURS).toHaveLength(24);
   });
 
   it("streak counts consecutive days ending today", () => {
@@ -31,8 +32,30 @@ describe("Life OS rules", () => {
 
   it("weekly hours split planned vs completed per day", () => {
     const tasks: Task[] = [
-      { id: "a", date: "2026-11-23", hour: 8, title: "x", duration: 120, category: "dev", done: true },
-      { id: "b", date: "2026-11-23", hour: 10, title: "y", duration: 60, category: "content", done: false },
+      {
+        id: "a",
+        date: "2026-11-23",
+        startMinute: 8 * 60,
+        title: "x",
+        duration: 120,
+        categoryId: "projects",
+        done: true,
+        priority: "medium",
+        recurrence: "none",
+        ...TEST_SYNC_META,
+      },
+      {
+        id: "b",
+        date: "2026-11-23",
+        startMinute: 10 * 60,
+        title: "y",
+        duration: 60,
+        categoryId: "music",
+        done: false,
+        priority: "medium",
+        recurrence: "none",
+        ...TEST_SYNC_META,
+      },
     ];
     const week = weeklyHours(tasks, "2026-11-23");
     expect(week).toHaveLength(7);

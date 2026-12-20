@@ -6,6 +6,8 @@ import { applySuggestedTasks } from "@/lib/ai/apply-tasks";
 import { runAgentWithTools, type AgentToolEvent } from "@/lib/ai/agent";
 import type { ChatCompletionMessage } from "@/lib/ai/api-types";
 import { chatCompletion, parseSuggestedTasks, AiRequestError } from "@/lib/ai/client";
+import { isAiConfigured, RECOMMENDED_OLLAMA_MODELS } from "@/lib/ai/local-policy";
+import { checkOllamaHealth, pingOllamaModel } from "@/lib/ai/ollama";
 import { buildLifeContext, SYSTEM_PROMPT } from "@/lib/ai/life-context";
 import type { LifeOsToolName } from "@/lib/ai/tools/definitions";
 import {
@@ -18,7 +20,8 @@ import {
 } from "@/lib/ai/settings-store";
 import { AI_PRESETS, type AiPresetId, type ChatMessage, type ChatToolTraceEntry } from "@/lib/ai/types";
 import { useLife } from "@/lib/lifeos/store";
-import { toDateKey } from "@/lib/lifeos/logic";
+import { formatMinute, minuteFromHourMinute, toDateKey } from "@/lib/lifeos/logic";
+import { PlanMyDayButton } from "./DayPlannerDialog";
 import { cn } from "@/lib/utils";
 
 const uid = () =>
@@ -26,18 +29,24 @@ const uid = () =>
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}`;
 
+const MAX_CHAT_HISTORY = 24;
+
 const PRESETS: { label: string; prompt: string }[] = [
   {
     label: "برنامه امروز",
-    prompt: "با ابزارها برنامه امروز من را بخوان و برای بقیه روز بلوک پیشنهاد بده (بعد از تأیید من ایجاد کن).",
+    prompt: "با query_schedule برنامه امروز را بخوان و برای بقیه روز بلوک پیشنهاد بده (بعد از تأیید من ایجاد کن).",
   },
   {
-    label: "اولویت‌ها",
-    prompt: "۳ اولویت اصلی امروز من چیست؟ از get_daily_schedule و get_projects استفاده کن.",
+    label: "Overdue",
+    prompt: "query_tasks with overdue:true — list my overdue tasks and suggest what to tackle first.",
   },
   {
     label: "مرور هفته",
-    prompt: "get_productivity_stats را صدا بزن و هفته من را خلاصه کن.",
+    prompt: "query_weekly_metrics را صدا بزن و هفته من را خلاصه کن (اعداد از ابزار).",
+  },
+  {
+    label: "تمرین گیتار",
+    prompt: "Schedule guitar practice tomorrow at 10 AM for one hour using schedule_task (ask if anything is missing).",
   },
 ];
 
@@ -46,6 +55,9 @@ type PendingWriteConfirm = {
   name: LifeOsToolName;
   argsJson: string;
   summary: string;
+  risk: string;
+  detailLines: string[];
+  editableArgs: string;
 };
 
 function toTrace(events: AgentToolEvent[]): ChatToolTraceEntry[] {
@@ -68,10 +80,10 @@ export function AiAssistant() {
   const [testing, setTesting] = useState(false);
   const [liveEvents, setLiveEvents] = useState<AgentToolEvent[]>([]);
   const [pendingTasks, setPendingTasks] = useState<
-    { hour: number; title: string; duration: number; category: string }[] | null
+    { hour?: number; startMinute?: number; title: string; duration: number; category?: string; categoryId?: string }[] | null
   >(null);
   const [writeConfirm, setWriteConfirm] = useState<PendingWriteConfirm | null>(null);
-  const confirmResolver = useRef<((approved: boolean) => void) | null>(null);
+  const confirmResolver = useRef<((decision: { approved: boolean; argsJson?: string }) => void) | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const today = toDateKey(new Date());
   const listRef = useRef<HTMLDivElement>(null);
@@ -87,13 +99,15 @@ export function AiAssistant() {
       { role: "system", content: SYSTEM_PROMPT + context },
       ...prior
         .filter((m) => m.role === "user" || m.role === "assistant")
+        .slice(-MAX_CHAT_HISTORY)
         .map((m) => ({ role: m.role, content: m.content }) as ChatCompletionMessage),
     ];
   };
 
   const resolveWriteConfirm = (approved: boolean) => {
+    const editable = writeConfirm?.editableArgs;
     setWriteConfirm(null);
-    confirmResolver.current?.(approved);
+    confirmResolver.current?.(approved ? { approved: true, argsJson: editable } : { approved: false });
     confirmResolver.current = null;
   };
 
@@ -118,8 +132,8 @@ export function AiAssistant() {
   const send = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || loading || writeConfirm) return;
-    if (!settings.apiKey.trim()) {
-      toast.error("API key لازم است", { description: "بالا کلید و مدل را تنظیم کنید." });
+    if (!isAiConfigured(settings)) {
+      toast.error("Ollama not configured", { description: "Set a local model name and base URL in the panel." });
       return;
     }
 
@@ -142,9 +156,9 @@ export function AiAssistant() {
         signal,
         onEvent: (e) => setLiveEvents((prev) => [...prev, e]),
         confirmWrite: (payload) =>
-          new Promise<boolean>((resolve) => {
+          new Promise<{ approved: boolean; argsJson?: string }>((resolve) => {
             confirmResolver.current = resolve;
-            setWriteConfirm(payload);
+            setWriteConfirm({ ...payload, editableArgs: payload.argsJson });
           }),
       });
 
@@ -165,8 +179,8 @@ export function AiAssistant() {
       if (agentResult.code === "aborted") return;
 
       if (agentResult.toolsUnsupported) {
-        toast.message("Tool calling not supported", {
-          description: "Falling back to text-only mode for this reply.",
+        toast.message("Tools not supported by this model", {
+          description: "Using local text-only fallback for this reply — try qwen2.5:7b-instruct.",
         });
         await runLegacyChat(prior, signal);
         scrollEnd();
@@ -194,26 +208,34 @@ export function AiAssistant() {
   };
 
   const testConnection = async () => {
-    if (!settings.apiKey.trim()) {
-      toast.error("API key خالی است");
+    if (!isAiConfigured(settings)) {
+      toast.error("Configure Ollama first");
       return;
     }
     setTesting(true);
     try {
-      const reply = await chatCompletion({
+      const health = await checkOllamaHealth(settings.baseUrl);
+      if (!health.ok) {
+        toast.error("Ollama unreachable", { description: health.error });
+        return;
+      }
+      const hasModel = health.models.some(
+        (m) => m === settings.model || m.startsWith(`${settings.model}:`),
+      );
+      if (!hasModel) {
+        toast.message("Model not in Ollama list", {
+          description: `Run: ollama pull ${settings.model}`,
+        });
+      }
+      const reply = await pingOllamaModel({
         baseUrl: settings.baseUrl,
         apiKey: settings.apiKey,
         model: settings.model,
-        maxTokens: 16,
-        messages: [
-          { role: "system", content: "Reply with exactly: ok" },
-          { role: "user", content: "ping" },
-        ],
       });
-      toast.success("اتصال برقرار شد", { description: reply.slice(0, 80) });
+      toast.success("Ollama connected", { description: reply.slice(0, 80) });
     } catch (e) {
-      toast.error("اتصال ناموفق", {
-        description: e instanceof AiRequestError ? e.message : "Unknown error",
+      toast.error("Connection failed", {
+        description: e instanceof AiRequestError ? e.message : e instanceof Error ? e.message : "Unknown error",
       });
     } finally {
       setTesting(false);
@@ -245,7 +267,7 @@ export function AiAssistant() {
           {history.length === 0 && (
             <div className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
               <Sparkles className="mx-auto mb-2 size-5 text-signal" />
-              Agent با tool calling به داده‌های واقعی Life OS وصل است. تغییرات فقط با تأیید شما اعمال می‌شوند.
+              Natural-language commands با tool calling به Life OS وصل است. Queries فوری‌اند؛ تغییرات فقط پس از تأیید شما اعمال می‌شوند.
               {settings.includeLifeContext && (
                 <p className="mt-2 text-xs text-subtle">خلاصهٔ داده همچنان در system message ارسال می‌شود.</p>
               )}
@@ -305,11 +327,27 @@ export function AiAssistant() {
 
         {writeConfirm && (
           <div className="border-t border-signal/40 bg-signal/5 px-4 py-3">
-            <p className="text-xs font-medium text-foreground">Allow this change?</p>
-            <p className="mt-1 text-sm text-foreground" dir="auto">
-              {writeConfirm.summary}
-            </p>
-            <p className="mt-1 font-mono text-[10px] text-subtle">{writeConfirm.name}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-medium text-foreground">Confirm action</p>
+              <span className="rounded-full border border-border bg-card px-2 py-0.5 text-[10px] font-medium text-foreground">
+                {writeConfirm.risk}
+              </span>
+            </div>
+            <ul className="mt-2 space-y-1 text-sm text-foreground" dir="auto">
+              {writeConfirm.detailLines.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+            <p className="mt-2 font-mono text-[10px] text-subtle">{writeConfirm.name}</p>
+            <label className="mt-3 block text-[11px] text-muted-foreground">Edit arguments (JSON) before approving</label>
+            <textarea
+              value={writeConfirm.editableArgs}
+              onChange={(e) =>
+                setWriteConfirm((prev) => (prev ? { ...prev, editableArgs: e.target.value } : prev))
+              }
+              rows={4}
+              className="mt-1 w-full rounded-md border border-input bg-surface px-2 py-1.5 font-mono text-[11px] focus:border-ring focus:outline-none"
+            />
             <div className="mt-3 flex gap-2">
               <button
                 type="button"
@@ -339,7 +377,8 @@ export function AiAssistant() {
             <ul className="mt-2 max-h-32 space-y-1 overflow-y-auto text-xs text-muted-foreground">
               {pendingTasks.map((t, i) => (
                 <li key={i} dir="auto">
-                  {String(t.hour).padStart(2, "0")}:00 — {t.title} ({t.duration}m, {t.category})
+                  {formatMinute(t.startMinute ?? minuteFromHourMinute(t.hour ?? 9))} — {t.title} ({t.duration}m,{" "}
+                  {t.categoryId ?? t.category ?? "other"})
                 </li>
               ))}
             </ul>
@@ -414,12 +453,19 @@ export function AiAssistant() {
       </Panel>
 
       <div className="space-y-4">
-        <Panel title="اتصال API" icon={<Wifi className="size-4" />}>
+        <Panel title="Day planner" icon={<Sparkles className="size-4" />}>
+          <p className="text-xs text-muted-foreground">Generate a full preview of today&apos;s schedule from your real data, then apply only what you approve.</p>
+          <PlanMyDayButton className="mt-3 w-full" />
+        </Panel>
+
+        <Panel title="Ollama (local)" icon={<Wifi className="size-4" />}>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            کلید فقط در مرورگر شما (localStorage) ذخیره می‌شود. Agent از tool calling استفاده می‌کند؛ تست اتصال فقط چت ساده است و پشتیبانی از tools را تضمین نمی‌کند.
+            Inference runs only on your machine via Ollama. Life OS data never leaves localhost. Chat settings are stored
+            in your browser (localStorage). Deployed GitHub Pages builds cannot reach your Ollama — use local dev or a
+            self-hosted copy on this PC.
           </p>
 
-          <label className="mt-4 block text-xs font-medium text-foreground">Provider</label>
+          <label className="mt-4 block text-xs font-medium text-foreground">Preset</label>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {AI_PRESETS.map((p) => (
               <button
@@ -439,29 +485,26 @@ export function AiAssistant() {
           </div>
           <p className="mt-2 text-[11px] text-subtle">{AI_PRESETS.find((p) => p.id === settings.preset)?.hint}</p>
 
-          <label className="mt-4 block text-xs font-medium text-foreground">API key</label>
-          <input
-            type="password"
-            autoComplete="off"
-            value={settings.apiKey}
-            onChange={(e) => setAiSettings({ apiKey: e.target.value })}
-            placeholder="sk-…"
-            className="mt-1.5 h-9 w-full rounded-md border border-input bg-surface px-3 font-mono text-xs focus:border-ring focus:outline-none"
-          />
-
           <label className="mt-3 block text-xs font-medium text-foreground">Base URL</label>
           <input
             value={settings.baseUrl}
-            onChange={(e) => setAiSettings({ baseUrl: e.target.value })}
-            className="mt-1.5 h-9 w-full rounded-md border border-input bg-surface px-3 font-mono text-xs focus:border-ring focus:outline-none"
+            onChange={(e) => setAiSettings({ baseUrl: e.target.value, preset: "custom" })}
+            disabled={settings.preset === "ollama"}
+            className="mt-1.5 h-9 w-full rounded-md border border-input bg-surface px-3 font-mono text-xs focus:border-ring focus:outline-none disabled:opacity-60"
           />
 
           <label className="mt-3 block text-xs font-medium text-foreground">Model</label>
           <input
+            list="ollama-model-suggestions"
             value={settings.model}
             onChange={(e) => setAiSettings({ model: e.target.value })}
             className="mt-1.5 h-9 w-full rounded-md border border-input bg-surface px-3 font-mono text-xs focus:border-ring focus:outline-none"
           />
+          <datalist id="ollama-model-suggestions">
+            {RECOMMENDED_OLLAMA_MODELS.map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
 
           <label className="mt-4 flex cursor-pointer items-center gap-2 text-xs text-foreground">
             <input

@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { AccountSettings } from "@/components/lifeos/AccountSettings";
 import { DataSettings } from "@/components/lifeos/DataSettings";
 import { PageHeader } from "@/components/lifeos/Panel";
 
@@ -19,6 +20,7 @@ function SettingsPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Settings" description="مدیریت داده واقعی، عادت‌ها، پروژه‌ها و پشتیبان‌گیری." />
+      <AccountSettings />
       <DataSettings />
     </div>
   );

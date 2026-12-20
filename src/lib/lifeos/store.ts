@@ -1,32 +1,50 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { createEmptyState } from "./empty";
-import { createSeed } from "./seed";
-import type { LifeState } from "./types";
+import { createDemoSeed } from "./demo-seed";
+import {
+  isLifeStateV1,
+  isLifeStateV2,
+  isLifeStateV3,
+  migrateV2ToV3,
+  normalizeToLifeStateV3,
+} from "./migrate";
+import { initSyncFoundation } from "./sync/init";
+import { syncClientSequenceFromStorageEvent } from "./sync/record-mutation";
+import { CLIENT_SEQUENCE_STORAGE_KEY, V2_PRE_MIGRATION_BACKUP_KEY } from "./sync/types";
+import type { LifeState, LifeStateV2 } from "./types";
 
-const STORAGE_KEY = "life-os:v1";
+const STORAGE_KEY_V3 = "life-os:v3";
+const STORAGE_KEY_V2 = "life-os:v2";
+const STORAGE_KEY_V1 = "life-os:v1";
 
 export function exportLifeState(): LifeState | null {
   return state ? structuredClone(state) : null;
 }
 
 export function replaceLifeState(next: unknown) {
-  if (!isLifeState(next)) throw new Error("Invalid Life OS backup (expected version 1).");
-  state = normalizeLifeState(next);
+  state = normalizeToLifeStateV3(next);
   persist();
   emit();
 }
 
-function normalizeLifeState(s: LifeState): LifeState {
-  return {
-    ...createEmptyState(new Date()),
-    ...s,
-    version: 1,
-    pomodoro: s.pomodoro ?? { mode: "focus", endsAt: null, remaining: 25 * 60 },
-  };
+export function isLifeState(v: unknown): v is LifeState | LifeStateV2 {
+  return isLifeStateV3(v) || isLifeStateV2(v) || isLifeStateV1(v);
 }
 
-export function isLifeState(v: unknown): v is LifeState {
-  return !!v && typeof v === "object" && (v as LifeState).version === 1;
+function writeV2BackupIfAbsent(v2: LifeStateV2): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (localStorage.getItem(V2_PRE_MIGRATION_BACKUP_KEY)) return true;
+    localStorage.setItem(V2_PRE_MIGRATION_BACKUP_KEY, JSON.stringify(v2));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function migrateStoredV2(v2: LifeStateV2): LifeState {
+  writeV2BackupIfAbsent(v2);
+  return migrateV2ToV3(v2, { backupKey: V2_PRE_MIGRATION_BACKUP_KEY });
 }
 
 let state: LifeState | null = null;
@@ -39,7 +57,7 @@ function emit() {
 function persist() {
   if (!state) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(STORAGE_KEY_V3, JSON.stringify(state));
   } catch {
     // Storage full or blocked — keep working in memory.
   }
@@ -47,23 +65,44 @@ function persist() {
 
 function readStored(): LifeState | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<LifeState>;
-    if (parsed.version !== 1) return null;
-    return normalizeLifeState(parsed as LifeState);
+    const v3 = localStorage.getItem(STORAGE_KEY_V3);
+    if (v3) {
+      const parsed = JSON.parse(v3) as unknown;
+      if (isLifeStateV3(parsed)) return normalizeToLifeStateV3(parsed);
+    }
+    const v2raw = localStorage.getItem(STORAGE_KEY_V2);
+    if (v2raw) {
+      const parsed = JSON.parse(v2raw) as unknown;
+      if (isLifeStateV2(parsed)) return migrateStoredV2(parsed);
+    }
+    const v1raw = localStorage.getItem(STORAGE_KEY_V1);
+    if (v1raw) {
+      const parsed = JSON.parse(v1raw) as unknown;
+      return normalizeToLifeStateV3(parsed);
+    }
   } catch {
     return null;
   }
+  return null;
 }
+
+let syncInitStarted = false;
 
 export function initStore() {
   if (state || typeof window === "undefined") return;
   state = readStored() ?? createEmptyState(new Date());
   persist();
   emit();
+  if (!syncInitStarted) {
+    syncInitStarted = true;
+    void initSyncFoundation();
+  }
   window.addEventListener("storage", (e) => {
-    if (e.key !== STORAGE_KEY) return;
+    if (e.key === CLIENT_SEQUENCE_STORAGE_KEY) {
+      syncClientSequenceFromStorageEvent();
+      return;
+    }
+    if (e.key !== STORAGE_KEY_V3 && e.key !== STORAGE_KEY_V2 && e.key !== STORAGE_KEY_V1) return;
     const next = readStored();
     if (next) {
       state = next;
@@ -83,10 +122,15 @@ export function getState() {
   return state;
 }
 
-export function resetToSample() {
-  state = createSeed(new Date());
+export function resetToDemo() {
+  state = createDemoSeed(new Date());
   persist();
   emit();
+}
+
+/** @deprecated alias */
+export function resetToSample() {
+  resetToDemo();
 }
 
 export function resetToEmpty() {
@@ -95,12 +139,15 @@ export function resetToEmpty() {
   emit();
 }
 
+export function exitDemoMode() {
+  resetToEmpty();
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
-/** Null on the server and during the first client render; loads localStorage after hydration. */
 export function useLifeOrNull(): LifeState | null {
   const s = useSyncExternalStore(
     subscribe,
@@ -111,7 +158,6 @@ export function useLifeOrNull(): LifeState | null {
   return s;
 }
 
-/** Use inside pages rendered behind the shell's hydration gate. */
 export function useLife(): LifeState {
   const s = useLifeOrNull();
   if (!s) throw new Error("Life OS store not loaded yet");

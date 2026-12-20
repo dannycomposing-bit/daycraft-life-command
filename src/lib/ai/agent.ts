@@ -7,14 +7,15 @@ import {
 } from "./client";
 import type { ChatCompletionMessage, ToolCall } from "./api-types";
 import { LIFE_OS_OPENAI_TOOLS } from "./tools/definitions";
-import { WRITE_TOOL_NAMES, type LifeOsToolName } from "./tools/definitions";
+import { normalizeToolName, WRITE_TOOL_NAMES, type LifeOsToolName } from "./tools/definitions";
 import {
-  describeToolCall,
   executeReadTool,
   executeWriteTool,
   isKnownToolName,
   validateToolArgs,
 } from "./tools/execute";
+import { prepareWriteTool } from "./nl-command/prepare-write";
+import { riskLabel } from "./nl-command/risk";
 import { toolResultContent, type ToolResult } from "./tools/schemas";
 
 export const DEFAULT_MAX_AGENT_ITERATIONS = 12;
@@ -26,6 +27,8 @@ export interface AgentToolEvent {
   argsJson: string;
   result?: ToolResult;
   summary?: string;
+  risk?: string;
+  detailLines?: string[];
 }
 
 export interface RunAgentOptions {
@@ -41,7 +44,9 @@ export interface RunAgentOptions {
     name: LifeOsToolName;
     argsJson: string;
     summary: string;
-  }) => Promise<boolean>;
+    risk: string;
+    detailLines: string[];
+  }) => Promise<{ approved: boolean; argsJson?: string }>;
   onEvent?: (event: AgentToolEvent) => void;
 }
 
@@ -68,12 +73,13 @@ async function runOneTool(
   onEvent?: RunAgentOptions["onEvent"],
 ): Promise<{ toolMessage: ChatCompletionMessage; event: AgentToolEvent[] }> {
   const events: AgentToolEvent[] = [];
-  const name = call.function.name;
+  const rawName = call.function.name;
   const argsJson = call.function.arguments ?? "{}";
+  const name = normalizeToolName(rawName);
 
-  if (!isKnownToolName(name)) {
-    const result: ToolResult = { ok: false, error: `Unknown tool: ${name}` };
-    events.push({ phase: "result", toolCallId: call.id, name, argsJson, result });
+  if (!name || !isKnownToolName(rawName)) {
+    const result: ToolResult = { ok: false, error: `Unknown tool: ${rawName}` };
+    events.push({ phase: "result", toolCallId: call.id, name: rawName, argsJson, result });
     onEvent?.(events[events.length - 1]!);
     return {
       toolMessage: { role: "tool", tool_call_id: call.id, content: toolResultContent(result) },
@@ -81,7 +87,7 @@ async function runOneTool(
     };
   }
 
-  const validationError = validateToolArgs(name, argsJson);
+  const validationError = validateToolArgs(rawName, argsJson);
   if (validationError) {
     events.push({ phase: "result", toolCallId: call.id, name, argsJson, result: validationError });
     onEvent?.(events[events.length - 1]!);
@@ -97,29 +103,45 @@ async function runOneTool(
   let result: ToolResult;
 
   if (WRITE_TOOL_NAMES.has(name)) {
-    let args: Record<string, unknown> = {};
-    try {
-      args = JSON.parse(argsJson) as Record<string, unknown>;
-    } catch {
-      /* handled above */
-    }
-    const summary = describeToolCall(name, args);
-    events.push({ phase: "confirm", toolCallId: call.id, name, argsJson, summary });
-    onEvent?.(events[events.length - 1]!);
-
-    const approved = await confirmWrite({
-      toolCallId: call.id,
-      name,
-      argsJson,
-      summary,
-    });
-    if (!approved) {
-      result = { ok: false, error: "User declined this change", code: "user_rejected" };
+    const prepared = prepareWriteTool(rawName, argsJson);
+    if (!prepared.ok) {
+      result = prepared.result;
     } else {
-      result = executeWriteTool(name, argsJson);
+      const { summary, argsJson: resolvedJson, detailLines, risk } = prepared.prepared;
+      const riskText = riskLabel(risk);
+      events.push({
+        phase: "confirm",
+        toolCallId: call.id,
+        name,
+        argsJson: resolvedJson,
+        summary,
+        risk: riskText,
+        detailLines,
+      });
+      onEvent?.(events[events.length - 1]!);
+
+      const decision = await confirmWrite({
+        toolCallId: call.id,
+        name,
+        argsJson: resolvedJson,
+        summary,
+        risk: riskText,
+        detailLines,
+      });
+      if (!decision.approved) {
+        result = { ok: false, error: "User declined this change", code: "user_rejected" };
+      } else {
+        const finalArgs = decision.argsJson ?? resolvedJson;
+        const reprepared = prepareWriteTool(name, finalArgs);
+        if (!reprepared.ok) {
+          result = reprepared.result;
+        } else {
+          result = executeWriteTool(name, reprepared.prepared.argsJson);
+        }
+      }
     }
   } else {
-    result = executeReadTool(name, argsJson);
+    result = executeReadTool(rawName, argsJson);
   }
 
   events.push({ phase: "result", toolCallId: call.id, name, argsJson, result });

@@ -1,18 +1,46 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { getDefaultOllamaBaseUrl, isLocalAiBaseUrl, OLLAMA_PLACEHOLDER_API_KEY } from "./local-policy";
 import { AI_PRESETS, type AiPresetId, type AiSettings, type ChatMessage } from "./types";
 
 const SETTINGS_KEY = "life-os:ai-settings:v1";
 const CHAT_KEY = "life-os:ai-chat:v1";
 
 function defaultSettings(): AiSettings {
-  const openai = AI_PRESETS[0]!;
+  const ollama = AI_PRESETS[0]!;
   return {
-    version: 1,
-    preset: "openai",
-    apiKey: "",
-    baseUrl: openai.baseUrl,
-    model: openai.model,
+    version: 2,
+    preset: "ollama",
+    apiKey: OLLAMA_PLACEHOLDER_API_KEY,
+    baseUrl:
+      typeof window !== "undefined" ? getDefaultOllamaBaseUrl() : ollama.baseUrl,
+    model: ollama.model,
     includeLifeContext: true,
+  };
+}
+
+function migrateStoredSettings(parsed: Partial<AiSettings> & { version?: number }): AiSettings {
+  const defaults = defaultSettings();
+  if (parsed.version === 2) {
+    return { ...defaults, ...parsed, version: 2 };
+  }
+  const keepModel = typeof parsed.model === "string" && parsed.model.trim() ? parsed.model : defaults.model;
+  const keepContext = parsed.includeLifeContext ?? true;
+  if (parsed.preset === "custom" && parsed.baseUrl && isLocalAiBaseUrl(parsed.baseUrl)) {
+    return {
+      ...defaults,
+      version: 2,
+      preset: "custom",
+      baseUrl: parsed.baseUrl,
+      model: keepModel,
+      includeLifeContext: keepContext,
+      apiKey: OLLAMA_PLACEHOLDER_API_KEY,
+    };
+  }
+  return {
+    ...defaults,
+    version: 2,
+    model: keepModel,
+    includeLifeContext: keepContext,
   };
 }
 
@@ -45,8 +73,12 @@ function load() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<AiSettings>;
-      if (parsed.version === 1) settings = { ...defaultSettings(), ...parsed };
+      const parsed = JSON.parse(raw) as Partial<AiSettings> & { version?: number };
+      settings = migrateStoredSettings(parsed);
+      if (!isLocalAiBaseUrl(settings.baseUrl)) {
+        settings = { ...settings, baseUrl: getDefaultOllamaBaseUrl(), preset: "ollama" };
+      }
+      persistSettings();
     }
   } catch {
     settings = defaultSettings();
@@ -79,17 +111,19 @@ export function getChatMessages(): ChatMessage[] {
 
 export function setAiSettings(patch: Partial<AiSettings>) {
   ensureLoaded();
-  settings = { ...settings, ...patch, version: 1 };
+  settings = { ...settings, ...patch, version: 2 };
   persistSettings();
   emit();
 }
 
 export function applyAiPreset(preset: AiPresetId) {
   const meta = AI_PRESETS.find((p) => p.id === preset) ?? AI_PRESETS[0]!;
+  const baseUrl = preset === "ollama" ? getDefaultOllamaBaseUrl() : settings.baseUrl || meta.baseUrl;
   setAiSettings({
     preset,
-    baseUrl: meta.baseUrl,
+    baseUrl: preset === "ollama" ? baseUrl : settings.baseUrl,
     model: preset === "custom" ? settings.model : meta.model,
+    apiKey: OLLAMA_PLACEHOLDER_API_KEY,
   });
 }
 

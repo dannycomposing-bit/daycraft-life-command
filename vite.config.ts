@@ -13,11 +13,20 @@ import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 const isGitHubPages = process.env.GITHUB_PAGES === "true";
 const ghPagesBase = isGitHubPages ? `/${process.env.GITHUB_REPOSITORY_NAME ?? "daycraft-life-command"}/` : "/";
 
-const prerenderRoutes = ["/", "/schedule", "/projects", "/analytics", "/assistant", "/settings"] as const;
+const prerenderRoutes = ["/", "/schedule", "/projects", "/analytics", "/assistant", "/settings", "/auth/callback"] as const;
 
 export default defineConfig({
   vite: {
     base: ghPagesBase,
+    server: {
+      proxy: {
+        "^/(.*/)?api/ollama": {
+          target: "http://127.0.0.1:11434",
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^.*\/api\/ollama/, "") || "/",
+        },
+      },
+    },
   },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).

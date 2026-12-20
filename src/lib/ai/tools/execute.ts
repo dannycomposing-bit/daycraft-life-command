@@ -1,16 +1,51 @@
 import { z } from "zod";
-import { addProject, addTask, updateTask } from "@/lib/lifeos/actions";
-import { categoryHours, dayStats, toDateKey, weeklyHours } from "@/lib/lifeos/logic";
+import {
+  addHabit,
+  addNote,
+  addProject,
+  addTask,
+  addTasksBatch,
+  deleteTask,
+  updateHabit,
+  updateProject,
+  updateTask,
+} from "@/lib/lifeos/actions";
+import { guessHabitIcon } from "@/lib/lifeos/brain-dump-apply";
+import { categoryHours, computeStreak, dayStats, toDateKey, weekKey, weeklyHours } from "@/lib/lifeos/logic";
+import { collectWeeklyMetrics, weekKeyFromDate } from "@/lib/lifeos/weekly-metrics";
+import { formatStartForUser, resolveCategoryId, resolvePriority, resolveStartMinute } from "./task-args";
 import { getState } from "@/lib/lifeos/store";
-import type { LifeOsToolName } from "./definitions";
+import {
+  activeCards,
+  activeHabits,
+  activeNotes,
+  activeProjects,
+  activeTasks,
+  findActiveHabit,
+  findActiveProject,
+  findActiveTask,
+} from "@/lib/lifeos/sync/active-entities";
+import { normalizeToolName, type LifeOsToolName } from "./definitions";
 import {
   completeTaskSchema,
+  createHabitSchema,
+  createNoteSchema,
   createProjectSchema,
   createTaskSchema,
+  deleteTaskSchema,
   getDailyScheduleSchema,
   getProductivityStatsSchema,
   getTasksSchema,
+  queryHabitsSchema,
+  queryProjectsSchema,
+  queryScheduleSchema,
+  queryTasksSchema,
+  queryWeeklyMetricsSchema,
+  rescheduleTaskSchema,
+  scheduleTasksSchema,
   type ToolResult,
+  updateHabitSchema,
+  updateProjectSchema,
   updateTaskSchema,
 } from "./schemas";
 
@@ -36,56 +71,92 @@ function parseArgs<T extends z.ZodTypeAny>(
 }
 
 export function isKnownToolName(name: string): name is LifeOsToolName {
-  return (
-    name === "get_projects" ||
-    name === "get_tasks" ||
-    name === "get_daily_schedule" ||
-    name === "get_productivity_stats" ||
-    name === "create_task" ||
-    name === "update_task" ||
-    name === "complete_task" ||
-    name === "create_project"
-  );
+  return normalizeToolName(name) != null;
 }
 
-/** Human-readable summary for write confirmation UI. */
 export function describeToolCall(name: LifeOsToolName, args: Record<string, unknown>): string {
+  const start = resolveStartMinute({
+    startMinute: args.startMinute as number | undefined,
+    hour: args.hour as number | undefined,
+    minute: args.minute as number | undefined,
+  });
   switch (name) {
     case "create_task":
-      return `Create task "${String(args.title)}" on ${String(args.date)} at ${String(args.hour)}:00`;
+    case "schedule_task":
+      return `Create task "${String(args.title)}" on ${String(args.date)} at ${formatStartForUser(start)}`;
+    case "schedule_tasks":
+      return `Schedule ${((args.tasks as unknown[]) ?? []).length} tasks`;
     case "update_task":
-      return `Update task ${String(args.id)}`;
+      return `Update task ${String(args.id ?? args.taskQuery)}`;
+    case "reschedule_task":
+      return `Reschedule task ${String(args.id ?? args.taskQuery)}`;
     case "complete_task":
-      return `Complete task ${String(args.id)}`;
+      return `Complete task ${String(args.id ?? args.taskQuery)}`;
+    case "delete_task":
+      return `Delete task ${String(args.id ?? args.taskQuery)}`;
     case "create_project":
       return `Create project "${String(args.name)}"`;
+    case "update_project":
+      return `Update project ${String(args.id ?? args.projectQuery)}`;
+    case "create_habit":
+      return `Create habit "${String(args.name)}"`;
+    case "update_habit":
+      return `Update habit ${String(args.id ?? args.habitQuery)}`;
+    case "create_note":
+      return "Capture note";
     default:
       return name;
   }
 }
 
-export function executeReadTool(name: LifeOsToolName, argsJson: string): ToolResult {
+function resolveEffectiveName(raw: string): LifeOsToolName | null {
+  return normalizeToolName(raw);
+}
+
+export function executeReadTool(rawName: string, argsJson: string): ToolResult {
+  const name = resolveEffectiveName(rawName);
+  if (!name) return { ok: false, error: `Unknown tool: ${rawName}` };
+
   const state = getState();
   if (!state) return noStore();
 
   const today = toDateKey(new Date());
 
   switch (name) {
-    case "get_projects":
-      return { ok: true, data: state.projects };
-    case "get_tasks": {
-      const parsed = parseArgs(getTasksSchema, argsJson);
+    case "query_projects":
+    case "get_projects": {
+      const parsed = parseArgs(queryProjectsSchema, argsJson);
       if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
-      let list = state.tasks;
-      if (parsed.data.date) list = list.filter((t) => t.date === parsed.data.date);
-      if (parsed.data.done !== undefined) list = list.filter((t) => t.done === parsed.data.done);
+      return { ok: true, data: activeProjects(state.projects) };
+    }
+    case "query_tasks":
+    case "get_tasks": {
+      const schema = name === "get_tasks" ? getTasksSchema : queryTasksSchema;
+      const parsed = parseArgs(schema, argsJson);
+      if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
+      let list = activeTasks(state.tasks);
+      const q = parsed.data as z.infer<typeof queryTasksSchema>;
+      if (q.date) list = list.filter((t) => t.date === q.date || t.endDate === q.date);
+      if (q.done !== undefined) list = list.filter((t) => t.done === q.done);
+      if (q.categoryId) list = list.filter((t) => t.categoryId === q.categoryId);
+      if (q.priority) list = list.filter((t) => t.priority === q.priority);
+      if (q.titleContains) {
+        const n = q.titleContains.toLowerCase();
+        list = list.filter((t) => t.title.toLowerCase().includes(n));
+      }
+      if (q.overdue) {
+        list = list.filter((t) => !t.done && t.dueDate && t.dueDate < today);
+      }
       return { ok: true, data: list };
     }
+    case "query_schedule":
     case "get_daily_schedule": {
-      const parsed = parseArgs(getDailyScheduleSchema, argsJson);
+      const parsed = parseArgs(name === "get_daily_schedule" ? getDailyScheduleSchema : queryScheduleSchema, argsJson);
       if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
       const date = parsed.data.date ?? today;
-      const blocks = state.tasks.filter((t) => t.date === date).sort((a, b) => a.hour - b.hour);
+      const blocks = activeTasks(state.tasks)
+        .filter((t) => t.date === date)
+        .sort((a, b) => a.startMinute - b.startMinute);
       return { ok: true, data: { date, blocks } };
     }
     case "get_productivity_stats": {
@@ -106,56 +177,137 @@ export function executeReadTool(name: LifeOsToolName, argsJson: string): ToolRes
         },
       };
     }
+    case "query_weekly_metrics": {
+      const parsed = parseArgs(queryWeeklyMetricsSchema, argsJson);
+      if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
+      const wk =
+        parsed.data.weekKey ??
+        (parsed.data.date ? weekKeyFromDate(new Date(parsed.data.date + "T12:00:00")) : weekKey(new Date()));
+      const metrics = collectWeeklyMetrics(state, wk, today);
+      return { ok: true, data: metrics };
+    }
+    case "query_habits": {
+      const parsed = parseArgs(queryHabitsSchema, argsJson);
+      if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
+      return {
+        ok: true,
+        data: activeHabits(state.habits).map((h) => ({
+          ...h,
+          streak: computeStreak(h.completedDates, today),
+          doneToday: h.completedDates.includes(today),
+        })),
+      };
+    }
     default:
       return { ok: false, error: `Not a read tool: ${name}` };
   }
 }
 
-/** Write tools — call only after user confirmation. */
-export function executeWriteTool(name: LifeOsToolName, argsJson: string): ToolResult {
+export function executeWriteTool(rawName: string, argsJson: string): ToolResult {
+  const name = resolveEffectiveName(rawName);
+  if (!name) return { ok: false, error: `Unknown tool: ${rawName}` };
+
   const state = getState();
   if (!state) return noStore();
 
   switch (name) {
-    case "create_task": {
+    case "create_task":
+    case "schedule_task": {
       const parsed = parseArgs(createTaskSchema, argsJson);
       if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
       const id = addTask({
         date: parsed.data.date,
-        hour: parsed.data.hour,
+        startMinute: resolveStartMinute(parsed.data),
         title: parsed.data.title,
         duration: parsed.data.duration,
-        category: parsed.data.category,
+        categoryId: resolveCategoryId(parsed.data, state),
+        priority: resolvePriority(parsed.data.priority),
+        projectId: parsed.data.projectId,
       });
       const task = getState()?.tasks.find((t) => t.id === id);
       return task ? { ok: true, data: { task } } : { ok: false, error: "Task was not created" };
     }
+    case "schedule_tasks": {
+      const parsed = parseArgs(scheduleTasksSchema, argsJson);
+      if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
+      const inputs = parsed.data.tasks.map((t) => ({
+        date: t.date,
+        startMinute: resolveStartMinute(t),
+        title: t.title,
+        duration: t.duration,
+        categoryId: resolveCategoryId(t, state),
+        priority: resolvePriority(t.priority),
+      }));
+      const ids = addTasksBatch(inputs);
+      const created = getState()?.tasks.filter((t) => ids.includes(t.id)) ?? [];
+      return { ok: true, data: { tasks: created, count: created.length } };
+    }
     case "update_task": {
       const parsed = parseArgs(updateTaskSchema, argsJson);
       if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
-      const exists = state.tasks.some((t) => t.id === parsed.data.id);
+      const id = parsed.data.id!;
+      const exists = activeTasks(state.tasks).some((t) => t.id === id);
       if (!exists) return { ok: false, error: "Task not found", code: "not_found" };
-      const { id, ...patch } = parsed.data;
-      updateTask(id, patch);
+      const { hour, minute, startMinute, category, categoryId, priority, taskQuery: _q, date, ...rest } = parsed.data;
+      const timePatch =
+        startMinute !== undefined || hour !== undefined
+          ? { startMinute: resolveStartMinute({ startMinute, hour, minute }) }
+          : {};
+      const catPatch =
+        categoryId !== undefined || category !== undefined
+          ? { categoryId: resolveCategoryId({ categoryId, category }, state) }
+          : {};
+      updateTask(id, {
+        ...rest,
+        ...(date !== undefined ? { date } : {}),
+        ...timePatch,
+        ...catPatch,
+        ...(priority !== undefined ? { priority: resolvePriority(priority) } : {}),
+      });
       const task = getState()?.tasks.find((t) => t.id === id);
       return task ? { ok: true, data: { task } } : { ok: false, error: "Update failed" };
+    }
+    case "reschedule_task": {
+      const parsed = parseArgs(rescheduleTaskSchema, argsJson);
+      if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
+      const id = parsed.data.id!;
+      const exists = activeTasks(state.tasks).find((t) => t.id === id);
+      if (!exists) return { ok: false, error: "Task not found", code: "not_found" };
+      const patch: Parameters<typeof updateTask>[1] = {
+        startMinute: resolveStartMinute(parsed.data),
+      };
+      if (parsed.data.date) patch.date = parsed.data.date;
+      if (parsed.data.duration) patch.duration = parsed.data.duration;
+      updateTask(id, patch);
+      const task = getState()?.tasks.find((t) => t.id === id);
+      return task ? { ok: true, data: { task } } : { ok: false, error: "Reschedule failed" };
     }
     case "complete_task": {
       const parsed = parseArgs(completeTaskSchema, argsJson);
       if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
-      const exists = state.tasks.find((t) => t.id === parsed.data.id);
+      const id = parsed.data.id!;
+      const exists = activeTasks(state.tasks).find((t) => t.id === id);
       if (!exists) return { ok: false, error: "Task not found", code: "not_found" };
       if (exists.done) return { ok: true, data: { task: exists, alreadyDone: true } };
-      updateTask(parsed.data.id, { done: true });
-      const task = getState()?.tasks.find((t) => t.id === parsed.data.id);
+      updateTask(id, { done: true });
+      const task = getState()?.tasks.find((t) => t.id === id);
       return task ? { ok: true, data: { task } } : { ok: false, error: "Complete failed" };
+    }
+    case "delete_task": {
+      const parsed = parseArgs(deleteTaskSchema, argsJson);
+      if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
+      const id = parsed.data.id!;
+      const exists = findActiveTask(state.tasks, id);
+      if (!exists) return { ok: false, error: "Task not found", code: "not_found" };
+      deleteTask(id);
+      return { ok: true, data: { deletedId: id, title: exists.title } };
     }
     case "create_project": {
       const parsed = parseArgs(createProjectSchema, argsJson);
       if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
       const id = addProject({
         name: parsed.data.name,
-        category: parsed.data.category,
+        categoryId: resolveCategoryId(parsed.data, state),
         description: parsed.data.description ?? "",
         progress: parsed.data.progress,
       });
@@ -163,45 +315,107 @@ export function executeWriteTool(name: LifeOsToolName, argsJson: string): ToolRe
       const project = getState()?.projects.find((p) => p.id === id);
       return project ? { ok: true, data: { project } } : { ok: false, error: "Project was not created" };
     }
+    case "update_project": {
+      const parsed = parseArgs(updateProjectSchema, argsJson);
+      if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
+      const id = parsed.data.id!;
+      const exists = findActiveProject(state.projects, id);
+      if (!exists) return { ok: false, error: "Project not found", code: "not_found" };
+      const { projectQuery: _pq, category, categoryId, ...rest } = parsed.data;
+      updateProject(id, {
+        ...rest,
+        ...(categoryId !== undefined || category !== undefined
+          ? { categoryId: resolveCategoryId({ categoryId, category }, state) }
+          : {}),
+      });
+      const project = getState()?.projects.find((p) => p.id === id);
+      return project ? { ok: true, data: { project } } : { ok: false, error: "Update failed" };
+    }
+    case "create_habit": {
+      const parsed = parseArgs(createHabitSchema, argsJson);
+      if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
+      const icon = parsed.data.icon ?? guessHabitIcon(parsed.data.name);
+      const id = addHabit({ name: parsed.data.name, icon });
+      if (!id) return { ok: false, error: "Habit name is required" };
+      const habit = getState()?.habits.find((h) => h.id === id);
+      return habit ? { ok: true, data: { habit } } : { ok: false, error: "Habit was not created" };
+    }
+    case "update_habit": {
+      const parsed = parseArgs(updateHabitSchema, argsJson);
+      if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
+      const id = parsed.data.id!;
+      const exists = findActiveHabit(state.habits, id);
+      if (!exists) return { ok: false, error: "Habit not found", code: "not_found" };
+      const { habitQuery: _hq, ...patch } = parsed.data;
+      updateHabit(id, patch);
+      const habit = getState()?.habits.find((h) => h.id === id);
+      return habit ? { ok: true, data: { habit } } : { ok: false, error: "Update failed" };
+    }
+    case "create_note": {
+      const parsed = parseArgs(createNoteSchema, argsJson);
+      if (!parsed.ok) return { ok: false, error: parsed.error, code: "validation_error" };
+      const id = addNote(parsed.data.text);
+      const note = id ? getState()?.notes.find((n) => n.id === id) : undefined;
+      return note ? { ok: true, data: { note } } : { ok: false, error: "Note was not created" };
+    }
     default:
       return { ok: false, error: `Not a write tool: ${name}` };
   }
 }
 
-export function validateToolArgs(name: LifeOsToolName, argsJson: string): ToolResult | null {
-  /** Returns error ToolResult if invalid; null if valid (or read tool validated at execute). */
-  switch (name) {
-    case "get_projects":
-      return null;
-    case "get_tasks": {
-      const p = parseArgs(getTasksSchema, argsJson);
-      return p.ok ? null : { ok: false, error: p.error, code: "validation_error" };
+export function validateToolArgs(rawName: string, argsJson: string): ToolResult | null {
+  const name = resolveEffectiveName(rawName);
+  if (!name) return { ok: false, error: `Unknown tool: ${rawName}` };
+
+  const schemaFor = (): z.ZodTypeAny | null => {
+    switch (name) {
+      case "query_tasks":
+        return queryTasksSchema;
+      case "get_tasks":
+        return getTasksSchema;
+      case "query_schedule":
+        return queryScheduleSchema;
+      case "get_daily_schedule":
+        return getDailyScheduleSchema;
+      case "get_productivity_stats":
+        return getProductivityStatsSchema;
+      case "query_weekly_metrics":
+        return queryWeeklyMetricsSchema;
+      case "query_habits":
+        return queryHabitsSchema;
+      case "query_projects":
+      case "get_projects":
+        return queryProjectsSchema;
+      case "create_task":
+      case "schedule_task":
+        return createTaskSchema;
+      case "schedule_tasks":
+        return scheduleTasksSchema;
+      case "update_task":
+        return updateTaskSchema;
+      case "reschedule_task":
+        return rescheduleTaskSchema;
+      case "complete_task":
+        return completeTaskSchema;
+      case "delete_task":
+        return deleteTaskSchema;
+      case "create_project":
+        return createProjectSchema;
+      case "update_project":
+        return updateProjectSchema;
+      case "create_habit":
+        return createHabitSchema;
+      case "update_habit":
+        return updateHabitSchema;
+      case "create_note":
+        return createNoteSchema;
+      default:
+        return null;
     }
-    case "get_daily_schedule": {
-      const p = parseArgs(getDailyScheduleSchema, argsJson);
-      return p.ok ? null : { ok: false, error: p.error, code: "validation_error" };
-    }
-    case "get_productivity_stats": {
-      const p = parseArgs(getProductivityStatsSchema, argsJson);
-      return p.ok ? null : { ok: false, error: p.error, code: "validation_error" };
-    }
-    case "create_task": {
-      const p = parseArgs(createTaskSchema, argsJson);
-      return p.ok ? null : { ok: false, error: p.error, code: "validation_error" };
-    }
-    case "update_task": {
-      const p = parseArgs(updateTaskSchema, argsJson);
-      return p.ok ? null : { ok: false, error: p.error, code: "validation_error" };
-    }
-    case "complete_task": {
-      const p = parseArgs(completeTaskSchema, argsJson);
-      return p.ok ? null : { ok: false, error: p.error, code: "validation_error" };
-    }
-    case "create_project": {
-      const p = parseArgs(createProjectSchema, argsJson);
-      return p.ok ? null : { ok: false, error: p.error, code: "validation_error" };
-    }
-    default:
-      return { ok: false, error: `Unknown tool: ${name}` };
-  }
+  };
+
+  const schema = schemaFor();
+  if (!schema) return { ok: false, error: `Unknown tool: ${name}` };
+  const p = parseArgs(schema, argsJson);
+  return p.ok ? null : { ok: false, error: p.error, code: "validation_error" };
 }

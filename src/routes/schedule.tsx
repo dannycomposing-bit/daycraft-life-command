@@ -6,18 +6,17 @@ import { toast } from "sonner";
 import { copyDaySchedule } from "@/lib/lifeos/actions";
 import { PageHeader, Panel, ProgressBar } from "@/components/lifeos/Panel";
 import { TimelineSchedule } from "@/components/lifeos/TimelineSchedule";
+import { categoryList } from "@/lib/lifeos/categories";
 import { useLife } from "@/lib/lifeos/store";
-import { CATEGORY_LIST } from "@/lib/lifeos/categories";
-import { categoryHours, dayStats, formatDuration, hourLabel, shiftDateKey, toDateKey } from "@/lib/lifeos/logic";
-import { cn } from "@/lib/utils";
+import { categoryHours, dayStats, formatDuration, formatMinute, shiftDateKey, toDateKey } from "@/lib/lifeos/logic";
 
 export const Route = createFileRoute("/schedule")({
   head: () => ({
     meta: [
       { title: "Daily Schedule — Life OS" },
-      { name: "description", content: "Hour-by-hour time-blocker from 06:00 to 23:00, color-coded by category." },
+      { name: "description", content: "Plan your full day from midnight to midnight with time blocks and categories." },
       { property: "og:title", content: "Daily Schedule — Life OS" },
-      { property: "og:description", content: "Hour-by-hour time-blocker from 06:00 to 23:00, color-coded by category." },
+      { property: "og:description", content: "Plan your full day from midnight to midnight with time blocks and categories." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -26,7 +25,9 @@ export const Route = createFileRoute("/schedule")({
 });
 
 function SchedulePage() {
-  const { tasks } = useLife();
+  const state = useLife();
+  const { tasks } = state;
+  const cats = categoryList(state);
   const today = toDateKey(new Date());
   const [date, setDate] = useState(today);
   const stats = dayStats(tasks, date);
@@ -34,13 +35,13 @@ function SchedulePage() {
   const maxCat = Math.max(1, ...Object.values(hours));
   const upcoming = tasks
     .filter((t) => t.date === date && !t.done)
-    .sort((a, b) => a.hour - b.hour)
+    .sort((a, b) => a.startMinute - b.startMinute)
     .slice(0, 5);
   const label = date === today ? "Today" : date === shiftDateKey(today, -1) ? "Yesterday" : date === shiftDateKey(today, 1) ? "Tomorrow" : format(parseISO(date), "EEEE");
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Daily Schedule" description="Click any empty slot to block time. Blocks grow with their duration.">
+      <PageHeader title="Daily Schedule" description="Full 24-hour planner. Click any slot to block time; blocks scale with duration.">
         <div className="flex items-center gap-1 rounded-lg border border-border bg-card p-1">
           <button type="button" onClick={() => setDate(shiftDateKey(date, -1))} aria-label="Previous day" className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">
             <ChevronLeft className="size-4" />
@@ -95,18 +96,21 @@ function SchedulePage() {
             <ProgressBar value={stats.pct} className="mt-3" fillClassName="bg-brand-gradient" />
 
             <div className="mt-5 space-y-3">
-              {CATEGORY_LIST.map((c) => (
-                <div key={c.id}>
-                  <div className="mb-1 flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1.5 text-foreground">
-                      <span className={cn("size-2 rounded-sm", c.dot)} />
-                      {c.label}
-                    </span>
-                    <span className="font-mono text-muted-foreground">{hours[c.id]}h</span>
+              {cats.map((c) => {
+                const h = hours[c.id] ?? 0;
+                return (
+                  <div key={c.id}>
+                    <div className="mb-1 flex items-center justify-between text-xs">
+                      <span className="flex items-center gap-1.5 text-foreground">
+                        <span className="size-2 rounded-sm" style={c.dotStyle} />
+                        {c.label}
+                      </span>
+                      <span className="font-mono text-muted-foreground">{h}h</span>
+                    </div>
+                    <ProgressBar value={(h / maxCat) * 100} className="h-1" style={{ ["--progress-fill" as string]: c.color }} fillClassName="bg-[var(--progress-fill)]" />
                   </div>
-                  <ProgressBar value={(hours[c.id] / maxCat) * 100} fillClassName={c.fill} className="h-1" />
-                </div>
-              ))}
+                );
+              })}
             </div>
           </Panel>
 
@@ -116,11 +120,11 @@ function SchedulePage() {
             ) : (
               <ul className="space-y-2.5">
                 {upcoming.map((t) => {
-                  const c = CATEGORY_LIST.find((x) => x.id === t.category);
+                  const c = cats.find((x) => x.id === t.categoryId);
                   return (
                     <li key={t.id} className="flex items-center gap-2.5 text-sm">
-                      <span className="w-11 font-mono text-xs text-muted-foreground">{hourLabel(t.hour)}</span>
-                      <span className={cn("h-4 w-0.5 rounded-full", c?.fill)} />
+                      <span className="w-11 font-mono text-xs text-muted-foreground">{formatMinute(t.startMinute)}</span>
+                      <span className="h-4 w-0.5 rounded-full" style={{ backgroundColor: c?.color ?? "var(--muted)" }} />
                       <span dir="auto" className="min-w-0 flex-1 truncate text-foreground">
                         {t.title}
                       </span>

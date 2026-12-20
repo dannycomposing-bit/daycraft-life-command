@@ -18,11 +18,13 @@ export interface ChatMessage {
   toolTrace?: ChatToolTraceEntry[];
 }
 
-export type AiPresetId = "openai" | "openrouter" | "groq" | "custom";
+/** Local Ollama only; custom = alternate local base URL (still blocked from cloud in client). */
+export type AiPresetId = "ollama" | "custom";
 
 export interface AiSettings {
-  version: 1;
+  version: 2;
   preset: AiPresetId;
+  /** Optional; Ollama uses a placeholder when empty. */
   apiKey: string;
   baseUrl: string;
   model: string;
@@ -38,31 +40,17 @@ export const AI_PRESETS: {
   hint: string;
 }[] = [
   {
-    id: "openai",
-    label: "OpenAI",
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini",
-    hint: "کلید از platform.openai.com",
-  },
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    baseUrl: "https://openrouter.ai/api/v1",
-    model: "openai/gpt-4o-mini",
-    hint: "کلید از openrouter.ai — چند مدل در یک API",
-  },
-  {
-    id: "groq",
-    label: "Groq",
-    baseUrl: "https://api.groq.com/openai/v1",
-    model: "llama-3.3-70b-versatile",
-    hint: "کلید از console.groq.com",
+    id: "ollama",
+    label: "Ollama (local)",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    model: "qwen2.5:7b-instruct",
+    hint: "Run ollama pull qwen2.5:7b-instruct — data stays on your machine.",
   },
   {
     id: "custom",
-    label: "Custom (OpenAI-compatible)",
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini",
-    hint: "هر سرویسی که /chat/completions دارد",
+    label: "Custom local URL",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    model: "qwen2.5:7b-instruct",
+    hint: "Another loopback/LAN Ollama URL only. Cloud APIs are blocked.",
   },
 ];

@@ -1,8 +1,6 @@
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { DayHours } from "@/lib/lifeos/logic";
-import { CATEGORY_LIST } from "@/lib/lifeos/categories";
-import type { CategoryId } from "@/lib/lifeos/types";
-import { cn } from "@/lib/utils";
+import type { CategoryStyle } from "@/lib/lifeos/category-ui";
 
 const tooltipStyle = {
   background: "var(--popover)",
@@ -35,10 +33,37 @@ export function WeeklyHoursChart({ data }: { data: DayHours[] }) {
   );
 }
 
-export function CategoryPie({ hours }: { hours: Record<CategoryId, number> }) {
-  const data = CATEGORY_LIST.map((c) => ({ id: c.id, name: c.label, value: hours[c.id], color: c.cssVar })).filter(
-    (d) => d.value > 0,
+export function HabitConsistencyChart({
+  data,
+}: {
+  data: { name: string; pct: number; completed: number; possible: number }[];
+}) {
+  if (data.length === 0) {
+    return <p className="py-8 text-center text-xs text-subtle">No habits tracked this week.</p>;
+  }
+  return (
+    <ul className="space-y-3">
+      {data.map((h) => (
+        <li key={h.name}>
+          <div className="mb-1 flex justify-between text-xs">
+            <span className="truncate text-foreground">{h.name}</span>
+            <span className="font-mono text-muted-foreground">
+              {h.completed}/{h.possible} · {h.pct}%
+            </span>
+          </div>
+          <div className="h-2 overflow-hidden rounded-full bg-muted">
+            <div className="h-full rounded-full bg-signal transition-all" style={{ width: `${h.pct}%` }} />
+          </div>
+        </li>
+      ))}
+    </ul>
   );
+}
+
+export function CategoryPie({ hours, categories }: { hours: Record<string, number>; categories: CategoryStyle[] }) {
+  const data = categories
+    .map((c) => ({ id: c.id, name: c.label, value: hours[c.id] ?? 0, color: c.color }))
+    .filter((d) => d.value > 0);
   const total = data.reduce((s, d) => s + d.value, 0);
 
   return (
@@ -62,15 +87,17 @@ export function CategoryPie({ hours }: { hours: Record<CategoryId, number> }) {
         </div>
       </div>
       <ul className="w-full min-w-0 flex-1 space-y-2.5">
-        {CATEGORY_LIST.map((c) => {
-          const v = hours[c.id];
+        {categories.map((c) => {
+          const v = hours[c.id] ?? 0;
           const pct = total ? Math.round((v / total) * 100) : 0;
           return (
             <li key={c.id} className="flex items-center gap-2.5 text-sm">
-              <span className={cn("size-2.5 rounded-sm", c.dot)} />
+              <span className="size-2.5 rounded-sm" style={c.dotStyle} />
               <span className="min-w-0 flex-1 truncate text-foreground">{c.label}</span>
               <span className="font-mono text-xs text-muted-foreground">{v}h</span>
-              <span className={cn("w-9 text-right font-mono text-xs", c.text)}>{pct}%</span>
+              <span className="w-9 text-right font-mono text-xs" style={c.textStyle}>
+                {pct}%
+              </span>
             </li>
           );
         })}

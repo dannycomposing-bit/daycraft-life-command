@@ -57,14 +57,14 @@ describe("AI agent loop", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await runAgentWithTools({
-      baseUrl: "https://api.openai.com/v1",
+      baseUrl: "http://127.0.0.1:11434/v1",
       apiKey: "sk-test",
       model: "gpt-4o-mini",
       messages: [
         { role: "system", content: "test" },
         { role: "user", content: "list projects" },
       ],
-      confirmWrite: async () => true,
+      confirmWrite: async () => ({ approved: true }),
     });
 
     expect(result.ok).toBe(true);
@@ -76,8 +76,8 @@ describe("AI agent loop", () => {
   });
 
   it("requires confirmation before write tools run", async () => {
-    addTask({ date: today, hour: 9, title: "T", duration: 60, category: "dev" });
-    const taskId = addTask({ date: today, hour: 10, title: "Complete me", duration: 30, category: "dev" });
+    addTask({ date: today, startMinute: 9 * 60, title: "T", duration: 60, categoryId: "projects" });
+    const taskId = addTask({ date: today, startMinute: 10 * 60, title: "Complete me", duration: 30, categoryId: "projects" });
 
     const fetchMock = vi.fn().mockResolvedValueOnce(
       new Response(
@@ -115,7 +115,7 @@ describe("AI agent loop", () => {
 
     let confirmCalls = 0;
     const result = await runAgentWithTools({
-      baseUrl: "https://api.openai.com/v1",
+      baseUrl: "http://127.0.0.1:11434/v1",
       apiKey: "sk-test",
       model: "gpt-4o-mini",
       messages: [
@@ -124,7 +124,7 @@ describe("AI agent loop", () => {
       ],
       confirmWrite: async () => {
         confirmCalls += 1;
-        return true;
+        return { approved: true };
       },
     });
 
@@ -173,11 +173,11 @@ describe("AI agent loop", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await runAgentWithTools({
-      baseUrl: "https://api.openai.com/v1",
+      baseUrl: "http://127.0.0.1:11434/v1",
       apiKey: "sk-test",
       model: "gpt-4o-mini",
       messages: [{ role: "user", content: "add project" }],
-      confirmWrite: async () => false,
+      confirmWrite: async () => ({ approved: false }),
     });
 
     const toolResult = result.toolEvents.find((e) => e.phase === "result" && e.name === "create_project");
@@ -197,7 +197,7 @@ describe("AI agent loop", () => {
 
     await expect(
       createChatCompletion({
-        baseUrl: "https://api.example.com/v1",
+        baseUrl: "http://127.0.0.1:11434/v1",
         apiKey: "sk",
         model: "test",
         messages: [{ role: "user", content: "hi" }],
@@ -212,11 +212,11 @@ describe("AI agent loop", () => {
     );
 
     const agentResult = await runAgentWithTools({
-      baseUrl: "https://api.example.com/v1",
+      baseUrl: "http://127.0.0.1:11434/v1",
       apiKey: "sk",
       model: "test",
       messages: [{ role: "user", content: "hi" }],
-      confirmWrite: async () => true,
+      confirmWrite: async () => ({ approved: true }),
     });
 
     expect(agentResult.ok).toBe(false);
@@ -262,11 +262,11 @@ describe("AI agent loop", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await runAgentWithTools({
-      baseUrl: "https://api.openai.com/v1",
+      baseUrl: "http://127.0.0.1:11434/v1",
       apiKey: "sk-test",
       model: "gpt-4o-mini",
       messages: [{ role: "user", content: "create bad task" }],
-      confirmWrite: async () => true,
+      confirmWrite: async () => ({ approved: true }),
     });
 
     const ev = result.toolEvents.find((e) => e.phase === "result" && e.name === "create_task");

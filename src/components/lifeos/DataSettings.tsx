@@ -3,18 +3,22 @@ import { Download, Plus, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Panel } from "./Panel";
 import {
+  addCategory,
   addHabit,
   addProject,
   copyDaySchedule,
+  deleteCategory,
   deleteHabit,
   deleteProject,
+  updateCategory,
   updateHabit,
   updateProject,
 } from "@/lib/lifeos/actions";
-import { CATEGORY_LIST } from "@/lib/lifeos/categories";
+import { categoryList } from "@/lib/lifeos/categories";
 import { shiftDateKey, toDateKey } from "@/lib/lifeos/logic";
 import { exportLifeState, isLifeState, replaceLifeState, resetToEmpty, resetToSample } from "@/lib/lifeos/store";
-import type { CategoryId, HabitIcon } from "@/lib/lifeos/types";
+import type { HabitIcon } from "@/lib/lifeos/types";
+import { activeHabits, activeProjects, activeTasks } from "@/lib/lifeos/sync/active-entities";
 import { useLife } from "@/lib/lifeos/store";
 import { cn } from "@/lib/utils";
 
@@ -34,8 +38,11 @@ export function DataSettings() {
   const [habitName, setHabitName] = useState("");
   const [habitIcon, setHabitIcon] = useState<HabitIcon>("languages");
   const [projectName, setProjectName] = useState("");
-  const [projectCat, setProjectCat] = useState<CategoryId>("dev");
+  const cats = categoryList(state);
+  const [projectCat, setProjectCat] = useState("projects");
   const [projectDesc, setProjectDesc] = useState("");
+  const [newCatName, setNewCatName] = useState("");
+  const [newCatColor, setNewCatColor] = useState("#6366f1");
 
   const exportJson = () => {
     const data = exportLifeState();
@@ -59,7 +66,7 @@ export function DataSettings() {
         replaceLifeState(parsed);
         toast.success("Data imported");
       } catch {
-        toast.error("Import failed", { description: "Expected a Life OS v1 JSON backup." });
+        toast.error("Import failed", { description: "Expected a Life OS v2 JSON backup." });
       }
     };
     reader.readAsText(file);
@@ -134,6 +141,78 @@ export function DataSettings() {
         </div>
       </Panel>
 
+      <Panel title="Task categories">
+        <p className="text-sm text-muted-foreground">Customize colors and names. Built-in categories can be renamed; deletion reassigns tasks to another category.</p>
+        <form
+          className="mt-3 flex flex-wrap gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const id = addCategory({ name: newCatName, color: newCatColor, icon: "tag" });
+            if (id) {
+              setNewCatName("");
+              toast.success("Category added");
+            }
+          }}
+        >
+          <input
+            value={newCatName}
+            onChange={(e) => setNewCatName(e.target.value)}
+            placeholder="New category name"
+            className="h-9 min-w-[10rem] flex-1 rounded-md border border-input bg-surface px-3 text-sm"
+          />
+          <input
+            type="color"
+            value={newCatColor}
+            onChange={(e) => setNewCatColor(e.target.value)}
+            aria-label="Category color"
+            className="h-9 w-12 cursor-pointer rounded-md border border-input bg-surface"
+          />
+          <button type="submit" disabled={!newCatName.trim()} className="h-9 rounded-md bg-secondary px-3 text-xs">
+            Add category
+          </button>
+        </form>
+        <ul className="mt-4 space-y-2">
+          {cats.map((c) => {
+            const raw = state.categories.find((x) => x.id === c.id);
+            const inUse =
+              activeTasks(state.tasks).some((t) => t.categoryId === c.id) ||
+              activeProjects(state.projects).some((p) => p.categoryId === c.id);
+            return (
+              <li key={c.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2">
+                <span className="size-3 rounded-sm" style={c.dotStyle} />
+                <input
+                  defaultValue={c.label}
+                  onBlur={(e) => updateCategory(c.id, { name: e.target.value })}
+                  className="min-w-[8rem] flex-1 bg-transparent text-sm focus:outline-none"
+                />
+                <input
+                  type="color"
+                  defaultValue={raw?.color ?? c.color}
+                  onChange={(e) => updateCategory(c.id, { color: e.target.value })}
+                  aria-label={`Color for ${c.label}`}
+                  className="h-8 w-10 cursor-pointer rounded border border-input"
+                />
+                {!raw?.builtIn && (
+                  <button
+                    type="button"
+                    disabled={inUse && cats.length < 2}
+                    title={inUse ? "Reassigns tasks to Other" : "Delete category"}
+                    onClick={() => {
+                      if (inUse && !window.confirm(`Delete "${c.label}"? Tasks will move to Other.`)) return;
+                      deleteCategory(c.id, "other");
+                      toast.success("Category removed");
+                    }}
+                    className="text-subtle hover:text-destructive disabled:opacity-30"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </Panel>
+
       <Panel title="Habits">
         <form
           className="flex flex-wrap gap-2"
@@ -167,11 +246,11 @@ export function DataSettings() {
             Add
           </button>
         </form>
-        {state.habits.length === 0 ? (
+        {activeHabits(state.habits).length === 0 ? (
           <p className="mt-4 text-xs text-subtle">No habits yet — add one or load demo data.</p>
         ) : (
           <ul className="mt-4 space-y-2">
-            {state.habits.map((h) => (
+            {activeHabits(state.habits).map((h) => (
               <li key={h.id} className="flex items-center gap-2 rounded-lg border border-border px-2 py-1.5">
                 <input
                   defaultValue={h.name}
@@ -209,7 +288,7 @@ export function DataSettings() {
           className="space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
-            addProject({ name: projectName, category: projectCat, description: projectDesc });
+            addProject({ name: projectName, categoryId: projectCat, description: projectDesc });
             setProjectName("");
             setProjectDesc("");
             toast.success("Project added");
@@ -233,10 +312,10 @@ export function DataSettings() {
           <div className="flex flex-wrap gap-2">
             <select
               value={projectCat}
-              onChange={(e) => setProjectCat(e.target.value as CategoryId)}
+              onChange={(e) => setProjectCat(e.target.value)}
               className="h-9 rounded-md border border-input bg-surface px-2 text-sm"
             >
-              {CATEGORY_LIST.map((c) => (
+              {cats.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.label}
                 </option>
@@ -247,14 +326,14 @@ export function DataSettings() {
             </button>
           </div>
         </form>
-        {state.projects.length === 0 ? (
+        {activeProjects(state.projects).length === 0 ? (
           <p className="mt-4 text-xs text-subtle">No projects — Kanban needs at least one project.</p>
         ) : (
           <ul className="mt-4 space-y-3">
-            {state.projects.map((p) => {
-              const cat = CATEGORY_LIST.find((c) => c.id === p.category);
+            {activeProjects(state.projects).map((p) => {
+              const cat = cats.find((c) => c.id === p.categoryId);
               return (
-                <li key={p.id} className={cn("rounded-lg border border-border p-3", cat?.soft)}>
+                <li key={p.id} className="rounded-lg border border-border p-3" style={cat?.softStyle}>
                   <div className="flex gap-2">
                     <input
                       defaultValue={p.name}
@@ -280,11 +359,11 @@ export function DataSettings() {
                     className="mt-2 w-full bg-transparent text-xs text-muted-foreground focus:outline-none"
                   />
                   <select
-                    defaultValue={p.category}
-                    onChange={(e) => updateProject(p.id, { category: e.target.value as CategoryId })}
+                    defaultValue={p.categoryId}
+                    onChange={(e) => updateProject(p.id, { categoryId: e.target.value })}
                     className="mt-2 h-7 rounded border border-input bg-surface px-2 text-[11px]"
                   >
-                    {CATEGORY_LIST.map((c) => (
+                    {cats.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.label}
                       </option>

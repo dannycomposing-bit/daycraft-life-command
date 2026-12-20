@@ -1,20 +1,22 @@
 import { Check } from "lucide-react";
-import { CATEGORIES } from "@/lib/lifeos/categories";
-import type { CategoryId } from "@/lib/lifeos/types";
+import { getCategoryStyle } from "@/lib/lifeos/category-ui";
+import type { LifeState } from "@/lib/lifeos/types";
 import { cn } from "@/lib/utils";
 
 export function TaskCheck({
   done,
-  category,
+  categoryId,
+  state,
   onToggle,
   label,
 }: {
   done: boolean;
-  category: CategoryId;
+  categoryId: string;
+  state: Pick<LifeState, "categories">;
   onToggle: () => void;
   label: string;
 }) {
-  const c = CATEGORIES[category];
+  const c = getCategoryStyle(state, categoryId);
   return (
     <button
       type="button"
@@ -27,9 +29,9 @@ export function TaskCheck({
       }}
       className={cn(
         "grid size-4 shrink-0 place-items-center rounded-full border-[1.5px] transition-all",
-        c.border,
-        done ? cn(c.fill, "text-background") : "bg-transparent hover:scale-110",
+        done ? "text-background" : "bg-transparent hover:scale-110",
       )}
+      style={done ? { backgroundColor: c.color, borderColor: c.color } : { borderColor: c.color }}
     >
       {done && <Check className="size-2.5" strokeWidth={3.5} />}
     </button>

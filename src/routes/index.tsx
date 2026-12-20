@@ -7,6 +7,7 @@ import { HourSchedule } from "@/components/lifeos/HourSchedule";
 import { HabitsCard } from "@/components/lifeos/HabitsCard";
 import { ProjectsProgressCard } from "@/components/lifeos/ProjectsProgressCard";
 import { BrainDump } from "@/components/lifeos/BrainDump";
+import { PlanMyDayButton } from "@/components/lifeos/DayPlannerDialog";
 import { toDateKey } from "@/lib/lifeos/logic";
 import { useNow } from "@/lib/lifeos/use-now";
 
@@ -37,6 +38,7 @@ function CommandCenter() {
   return (
     <div className="space-y-6">
       <PageHeader title="Command Center" description={`${greeting(now.getHours())} — here's your day.`}>
+        <PlanMyDayButton />
         <span className="hidden items-center gap-1.5 text-xs text-subtle md:flex">
           Jump <span className="kbd">1</span>–<span className="kbd">6</span> · sidebar <span className="kbd">[</span>
         </span>

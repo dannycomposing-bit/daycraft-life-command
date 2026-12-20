@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { activeCards, activeProjects } from "@/lib/lifeos/sync/active-entities";
 import { useLife } from "@/lib/lifeos/store";
 import { addCard, deleteCard, moveCard } from "@/lib/lifeos/actions";
-import { CATEGORIES } from "@/lib/lifeos/categories";
+import { getCategoryStyle } from "@/lib/lifeos/category-ui";
 import type { CardStatus, PipelineCard, Priority } from "@/lib/lifeos/types";
 import { cn } from "@/lib/utils";
 
@@ -31,7 +32,9 @@ function PriorityIcon({ p }: { p: Priority }) {
 }
 
 export function KanbanBoard({ projectFilter }: { projectFilter: string | null }) {
-  const { cards, projects } = useLife();
+  const state = useLife();
+  const cards = activeCards(state.cards);
+  const projects = activeProjects(state.projects);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<CardStatus | null>(null);
   const [adding, setAdding] = useState<CardStatus | null>(null);
@@ -108,7 +111,7 @@ export function KanbanBoard({ projectFilter }: { projectFilter: string | null })
             <div className="flex min-h-24 flex-1 flex-col gap-2 px-2 pb-2">
               {items.map((card) => {
                 const project = projectById.get(card.projectId);
-                const cat = project ? CATEGORIES[project.category] : null;
+                const cat = project ? getCategoryStyle(state, project.categoryId) : null;
                 return (
                   <div
                     key={card.id}
@@ -143,9 +146,11 @@ export function KanbanBoard({ projectFilter }: { projectFilter: string | null })
                     <div className="mt-2.5 flex items-center gap-2">
                       <PriorityIcon p={card.priority} />
                       {project && cat && (
-                        <span className={cn("flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px]", cat.soft, cat.text)}>
-                          <span className={cn("size-1.5 shrink-0 rounded-full", cat.dot)} />
-                          <span className="truncate">{project.name}</span>
+                        <span className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px]" style={cat.softStyle}>
+                          <span className="size-1.5 shrink-0 rounded-full" style={cat.dotStyle} />
+                          <span className="truncate" style={cat.textStyle}>
+                            {project.name}
+                          </span>
                         </span>
                       )}
                       <span className="ml-auto flex opacity-0 transition-opacity group-hover:opacity-100">

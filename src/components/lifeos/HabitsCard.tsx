@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { BookOpen, Check, Dumbbell, Flame, Guitar, Languages, type LucideIcon } from "lucide-react";
 import { Panel } from "./Panel";
+import { activeHabits } from "@/lib/lifeos/sync/active-entities";
 import { useLife } from "@/lib/lifeos/store";
 import { computeStreak, lastNDays } from "@/lib/lifeos/logic";
 import { toggleHabit } from "@/lib/lifeos/actions";
@@ -15,7 +16,7 @@ const ICONS: Record<HabitIcon, LucideIcon> = {
 };
 
 export function HabitsCard({ today }: { today: string }) {
-  const { habits } = useLife();
+  const habits = activeHabits(useLife().habits);
   const week = lastNDays(today, 7);
   const doneToday = habits.filter((h) => h.completedDates.includes(today)).length;
 
